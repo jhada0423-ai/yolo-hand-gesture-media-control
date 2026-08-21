@@ -1,0 +1,13 @@
+train: train/images
+val: valid/images
+test: test/images
+
+nc: 4
+names: ['pause', 'play', 'volume_down', 'volume_up']
+
+roboflow:
+  workspace: jhada
+  project: hand_gesture-5kfvg
+  version: 1
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/jhada/hand_gesture-5kfvg/dataset/1
