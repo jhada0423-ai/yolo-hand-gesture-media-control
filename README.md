@@ -89,7 +89,7 @@ pynput(키보드 이벤트)과 pyautogui(마우스 제어)가 동작하려면 �
 카메라 입력부터 실제 OS 제어(미디어 키 / 마우스)까지, 모듈 단위 파이프라인은 다음과 같다.
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Apple SD Gothic Neo, Malgun Gothic, sans-serif', 'fontSize': '15px', 'primaryTextColor': '#1a1a1a', 'lineColor': '#555555'}, 'flowchart': {'curve': 'basis', 'htmlLabels': true}}}%%
+%%{init: {'theme': 'base', 'themeVariables': {'background': '#ffffff', 'fontFamily': 'Apple SD Gothic Neo, Malgun Gothic, sans-serif', 'fontSize': '15px', 'primaryTextColor': '#1a1a1a', 'lineColor': '#555555'}, 'flowchart': {'curve': 'basis', 'htmlLabels': true}}}%%
 flowchart LR
     classDef input fill:#EAF2FB,stroke:#3B6EA5,stroke-width:1.2px,color:#12314F,rx:8,ry:8;
     classDef perceive fill:#EAF7EE,stroke:#3E8E5B,stroke-width:1.2px,color:#154329,rx:8,ry:8;
@@ -149,7 +149,7 @@ flowchart LR
 ### A. 전체 루프 개요
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryBorderColor': '#000000', 'primaryTextColor': '#000000', 'lineColor': '#000000', 'edgeLabelBackground':'#ffffff'}, 'flowchart': {'curve': 'linear'}}}%%
+%%{init: {'theme': 'base', 'themeVariables': {'background': '#ffffff', 'primaryColor': '#ffffff', 'primaryBorderColor': '#000000', 'primaryTextColor': '#000000', 'lineColor': '#000000', 'edgeLabelBackground':'#ffffff'}, 'flowchart': {'curve': 'linear'}}}%%
 flowchart TD
     classDef proc fill:#ffffff,stroke:#000000,stroke-width:1.4px,color:#000000;
     classDef dec fill:#ffffff,stroke:#000000,stroke-width:1.4px,color:#000000;
@@ -190,7 +190,7 @@ V사인 모드 전환(⑦)을 MEDIA/POINTER 분기(⑨)보다 먼저 체크하�
 ### B. MEDIA 모드 상세
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryBorderColor': '#000000', 'primaryTextColor': '#000000', 'lineColor': '#000000', 'edgeLabelBackground':'#ffffff'}, 'flowchart': {'curve': 'linear'}}}%%
+%%{init: {'theme': 'base', 'themeVariables': {'background': '#ffffff', 'primaryColor': '#ffffff', 'primaryBorderColor': '#000000', 'primaryTextColor': '#000000', 'lineColor': '#000000', 'edgeLabelBackground':'#ffffff'}, 'flowchart': {'curve': 'linear'}}}%%
 flowchart TD
     classDef proc fill:#ffffff,stroke:#000000,stroke-width:1.4px,color:#000000;
     classDef dec fill:#ffffff,stroke:#000000,stroke-width:1.4px,color:#000000;
@@ -217,7 +217,7 @@ flowchart TD
 ### C. POINTER 모드 상세
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#ffffff', 'primaryBorderColor': '#000000', 'primaryTextColor': '#000000', 'lineColor': '#000000', 'edgeLabelBackground':'#ffffff'}, 'flowchart': {'curve': 'linear'}}}%%
+%%{init: {'theme': 'base', 'themeVariables': {'background': '#ffffff', 'primaryColor': '#ffffff', 'primaryBorderColor': '#000000', 'primaryTextColor': '#000000', 'lineColor': '#000000', 'edgeLabelBackground':'#ffffff'}, 'flowchart': {'curve': 'linear'}}}%%
 flowchart TD
     classDef proc fill:#ffffff,stroke:#000000,stroke-width:1.4px,color:#000000;
     classDef dec fill:#ffffff,stroke:#000000,stroke-width:1.4px,color:#000000;
