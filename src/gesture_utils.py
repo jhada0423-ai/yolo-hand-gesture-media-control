@@ -42,7 +42,14 @@ EXTEND_MARGIN = 1.15
 
 
 def _dist(a, b):
-    return math.hypot(a.x - b.x, a.y - b.y)
+    """3D 유클리드 거리 (x, y, z 모두 사용).
+    x,y만 쓰면 손가락이 카메라 평면과 나란하지 않고 앞/뒤로 기울면
+    2D 투영 길이가 짧아 보여(foreshortening) '접힘'으로 오판정되는 문제가
+    있었다 (예: 검지를 위로 향할 때는 잘 인식되는데 아래로 향할 때는 손목이
+    돌아가면서 손가락이 카메라 쪽으로 기울어 인식이 잘 안 됨). MediaPipe가
+    주는 z(상대 깊이)까지 포함하면 각도에 덜 민감해진다.
+    """
+    return math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2)
 
 
 def _palm_size(landmarks):
@@ -82,8 +89,13 @@ def index_only_direction(landmarks, states):
     "충분히" 작아야 위로 향한 것으로 본다. 여기서도 미세한 흔들림에 매번
     반응하지 않도록 절대적인 위/아래 판정 대신 두 지점의 y차이에 최소
     여유(margin)를 둔다.
+
+    약지/소지는 판정에서 뺐다 — 중지를 편 채로 약지/소지만 따로 접는 건
+    해부학적으로 어려워서(손가락 힘줄이 서로 얽혀 있음), 세 손가락 모두
+    확실히 접혀야 한다는 조건을 걸면 실사용에서 거의 인식이 안 됐다.
+    V사인(index+middle)과 구분만 되면 되므로 middle이 안 펴진 것만 확인.
     """
-    if not (states["index"] and not states["middle"] and not states["ring"] and not states["pinky"]):
+    if not (states["index"] and not states["middle"]):
         return None
 
     dy = landmarks[INDEX_TIP].y - landmarks[INDEX_MCP].y
@@ -95,8 +107,10 @@ def index_only_direction(landmarks, states):
     return None
 
 
-def pinch_ratio(landmarks):
-    """엄지-검지 끝 사이 거리를 손 크기로 정규화한 값.
-    값이 작을수록 두 손가락이 붙어있다(핀치 중) — 클릭 판정에 사용.
+def pinch_ratio(landmarks, tip_index=INDEX_TIP):
+    """엄지 끝과 tip_index 손가락 끝 사이 거리를 손 크기로 정규화한 값.
+    값이 작을수록 두 손가락 끝이 붙어있다(핀치 중) — 클릭 판정에 사용.
+    tip_index 기본값은 검지(좌클릭); MIDDLE_TIP을 넘기면 우클릭 판정에도
+    같은 함수를 쓸 수 있다.
     """
-    return _dist(landmarks[THUMB_TIP], landmarks[INDEX_TIP]) / _palm_size(landmarks)
+    return _dist(landmarks[THUMB_TIP], landmarks[tip_index]) / _palm_size(landmarks)
