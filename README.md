@@ -3,6 +3,8 @@
 > v1: YOLOv11n 커스텀 데이터셋 기반 손 제스처 인식으로 미디어(재생/정지/볼륨)를 제어하는 개인 프로젝트 (공학설계입문 기말 프로젝트, 2025.12.16)
 > v2: 동일한 기능을 MediaPipe Hands 랜드마크 기반으로 재구현하고, 발표 자료의 "향후 계획"이었던 포인터(가상 마우스) 기능을 추가
 
+> 🚧 **v2는 현재 개발/테스트 중입니다.** 웹캠으로 실제 동작을 확인하며 코드와 기능을 계속 수정하고 있어서, 아래 v2 관련 설명(제스처 매핑, 튜닝 포인트 등)은 실제 검증 상태에 따라 계속 바뀔 수 있습니다. 지금까지 실제 웹캠 테스트로 확인된 것과 아직 남은 작업은 [진행 상황](#진행-상황-v2) 절 참고.
+
 ## 왜 다시 만들었나
 
 v1은 직접 촬영한 데이터셋으로 YOLOv11n을 학습해 제스처를 "이미지 분류"로 인식했다. 잘 동작했지만, 발표 때 스스로 남긴 아쉬운 점이 두 가지 있었다.
@@ -21,6 +23,20 @@ v2는 이 두 가지를 그대로 가져와서, 기존 재생/정지·볼륨 조
 | 지원 기능 | 재생/정지, 볼륨 업/다운 | 재생/정지, 볼륨 업/다운 **+ 포인터 모드(커서 이동, 클릭)** |
 | 중복 입력 방지 | 디바운싱(2.0초 Cool-down) | 동일하게 유지 |
 
+## 진행 상황 (v2)
+
+실제 웹캠으로 확인한 상태 기준 (2026-08-21).
+
+**확인됨 (동작함)**
+- ✊ 주먹 → 재생/정지
+- ☝️👇 검지 위/아래 → 볼륨 업/다운
+- ✌️ V사인 → MEDIA ↔ POINTER 모드 전환
+- POINTER 모드 좌클릭(엄지+검지 핀치) / 우클릭(엄지+중지 핀치)
+
+**진행 중 / 다음 작업**
+- 포인터 커서 감도: 지금은 고정 감도라 "빠르게 큰 이동"과 "클릭 직전 미세 조정"을 동시에 만족하기 어려움 → 목표까지 거리(또는 이동 속도)에 따라 감도를 가변으로 조절하는 제스처/로직 필요 (다음 작업 체크포인트)
+- 드래그(mouseDown/mouseUp) 미지원 — 핀치 유지 상태 판정 추가 필요
+
 ## 제스처 매핑
 
 | 제스처 | 동작 | 모드 |
@@ -30,7 +46,8 @@ v2는 이 두 가지를 그대로 가져와서, 기존 재생/정지·볼륨 조
 | 👇 검지만 펴서 아래로 | 볼륨 다운 | MEDIA |
 | ✌️ V(브이) 사인 | MEDIA ↔ POINTER 모드 전환 | 공통 |
 | (POINTER 모드) 검지 끝 이동 | 마우스 커서 이동 | POINTER |
-| (POINTER 모드) 엄지+검지 핀치 | 클릭 | POINTER |
+| (POINTER 모드) 엄지+검지 핀치 | 좌클릭 | POINTER |
+| (POINTER 모드) 엄지+중지 핀치 | 우클릭 | POINTER |
 
 두 모드를 동시에 켜두면 미디어 제스처를 취하려는 손 움직임에도 커서가 따라다니는 문제가 있어서, 모드 전환 자체를 V 사인 제스처로 분리했다.
 
@@ -101,7 +118,7 @@ flowchart LR
         direction TB
         MODE{{"모드 상태<br/>MEDIA ⇄ POINTER"}}:::state
         COOLDOWN["⏱️ 쿨다운 체크<br/>GESTURE_COOLDOWN_SEC"]:::state
-        EMA["📉 EMA 스무딩<br/>SMOOTHING_ALPHA"]:::state
+        EMA["📉 One Euro Filter 스무딩<br/>ONE_EURO_MIN_CUTOFF · ONE_EURO_BETA"]:::state
         MODE -->|MEDIA| COOLDOWN
         MODE -->|POINTER| EMA
     end
@@ -209,15 +226,15 @@ flowchart TD
 
     IN(["플로우 C 진입<br/>(모드 = POINTER)"]):::term
     TIP["① 검지 끝(INDEX_TIP) 좌표 추출"]:::proc
-    EMA["② EMA 스무딩 적용<br/>smoothed = smoothed + α·(target − smoothed)"]:::proc
+    EMA["② One Euro Filter 스무딩 적용<br/>(x, y 각각 적응형 필터링)"]:::proc
     CLAMP["③ 활성 영역 기준 클램프<br/>ACTIVE_REGION_MARGIN"]:::proc
     MAP["④ 화면 좌표로 매핑"]:::proc
     MOVE["⑤ pyautogui.moveTo() 호출"]:::act
-    RATIO["⑥ pinch_ratio() 계산<br/>(엄지-검지 거리 / 손 크기)"]:::proc
-    ISPINCH{"⑦ ratio < PINCH_THRESHOLD 인가"}:::dec
+    RATIO["⑥ pinch_ratio() 계산<br/>엄지-검지(좌클릭) / 엄지-중지(우클릭)"]:::proc
+    ISPINCH{"⑦ 둘 중 하나라도<br/>ratio < PINCH_THRESHOLD 인가"}:::dec
     EDGE{"⑧ 직전 프레임엔<br/>비핀치 상태였고<br/>클릭 쿨다운도 끝났는가"}:::dec
-    CLICK["⑨ pyautogui.click()<br/>last_click_time 갱신"]:::act
-    UPDATE["was_pinching 갱신"]:::proc
+    CLICK["⑨ pyautogui.click()<br/>(좌/우 버튼 구분) · 각 last_click_time 갱신"]:::act
+    UPDATE["was_pinching / was_right_pinching 갱신"]:::proc
     OUT(["플로우 A로 복귀<br/>화면 표시 단계"]):::term
 
     IN --> TIP --> EMA --> CLAMP --> MAP --> MOVE --> RATIO --> ISPINCH
@@ -227,19 +244,20 @@ flowchart TD
     ISPINCH -- 아니오 --> UPDATE --> OUT
 ```
 
-핀치를 "누르고 있는 매 프레임"이 아니라 "붙는 순간(⑧)"에만 클릭 1회로 잡는 이유는, 그렇지 않으면 손을 붙이고 있는 동안 초당 수십 번씩 클릭이 발사되기 때문이다.
+핀치를 "누르고 있는 매 프레임"이 아니라 "붙는 순간(⑧)"에만 클릭 1회로 잡는 이유는, 그렇지 않으면 손을 붙이고 있는 동안 초당 수십 번씩 클릭이 발사되기 때문이다. 좌클릭(엄지+검지)과 우클릭(엄지+중지)은 각각 독립적인 상태(`was_pinching`/`was_right_pinching`)와 쿨다운으로 판정한다.
 
 ## 튜닝 포인트 (README 상단 요약)
 
 `main.py` 상단 상수들은 카메라 화질·조명·손 크기에 따라 조정이 필요할 수 있다.
 
 - `GESTURE_COOLDOWN_SEC` — 제스처 중복 인식 방지 쿨다운 (v1의 디바운싱과 동일한 목적)
-- `PINCH_THRESHOLD` — 클릭으로 인식할 엄지-검지 거리 기준 (손 크기로 정규화된 비율)
-- `SMOOTHING_ALPHA` — 커서 이동 스무딩 계수 (반응성 vs 떨림 억제 트레이드오프)
-- `ACTIVE_REGION_MARGIN` — 카메라 프레임 중 커서 매핑에 사용할 활성 영역 비율
+- `PINCH_THRESHOLD` — 좌/우클릭으로 인식할 손가락 끝 거리 기준 (손 크기로 정규화된 비율)
+- `ONE_EURO_MIN_CUTOFF` / `ONE_EURO_BETA` — 커서 스무딩(One Euro Filter) 계수. 저속 구간 부드러움 vs 고속 구간 반응성 트레이드오프
+- `ACTIVE_REGION_MARGIN` — 카메라 프레임 중 커서 매핑에 사용할 활성 영역 비율 (클수록 손을 조금만 움직여도 커서가 크게 이동 = 감도↑)
 
 ## 향후 개선 방향
 
+- **거리 기반 가변 포인터 감도**: 지금은 감도가 고정값이라, 목표까지 멀리 이동할 땐 빠르게 움직이고 목표 근처에서 클릭하려고 멈출 땐 미세 조정이 되는 두 요구를 동시에 만족하기 어렵다. 손 이동 속도(또는 목표까지 거리)에 따라 감도를 동적으로 낮추는 로직/제스처 추가 필요
 - 핀치를 누른 상태를 유지해 드래그(mouseDown/mouseUp)까지 지원
 - 손의 움직임 벡터를 분석하는 동적 제스처 인식 (v1 결론 슬라이드에서 제안했던 방향)
 
