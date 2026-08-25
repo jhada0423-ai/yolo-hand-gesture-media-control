@@ -1,4 +1,7 @@
-mediapipe>=0.10.0
+# mediapipe>=1.0.0 crashes on macOS during HandLandmarker init
+# ("Check failed: service_ Service is unavailable" / DrishtiMetalHelper)
+# even with delegate=CPU explicitly set. Pin below 1.0 until upstream fixes it.
+mediapipe>=0.10.0,<1.0.0
 opencv-python>=4.8.0
 pyautogui>=0.9.54
 pynput>=1.7.6
