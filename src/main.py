@@ -28,6 +28,7 @@ mediapipe 패키지는 배포 버전에 따라 구버전 `mp.solutions.hands` AP
   에 터미널(또는 사용 중인 IDE)을 등록해야 pynput/pyautogui가 동작한다.
 """
 
+import math
 import os
 import time
 import urllib.request
@@ -44,6 +45,7 @@ import pyautogui
 from pynput.keyboard import Controller as KeyboardController, Key
 
 from gesture_utils import (
+    MIDDLE_TIP,
     finger_states,
     is_fist,
     is_v_sign,
@@ -70,15 +72,26 @@ PINCH_THRESHOLD = 0.35
 # 우선 택함 (필요하면 mouseDown/mouseUp으로 확장 가능 — 아래 TODO 참고).
 CLICK_COOLDOWN_SEC = 0.4
 
-# 포인터 모드에서 커서 튐(jitter) 완화용 지수이동평균(EMA) 계수.
-# 1.0에 가까울수록 반응은 빠르지만 떨림이 그대로 드러나고, 0에 가까울수록
-# 부드럽지만 반응이 느려진다. 0.4 부근이 두 특성의 절충점이었다.
-SMOOTHING_ALPHA = 0.4
+# 포인터 모드 커서 스무딩 — One Euro Filter (Casiez et al. 2012).
+# 고정 EMA 계수 하나로는 "감도(반응성)"와 "부드러움"이 서로 trade-off라
+# 하나를 올리면 다른 하나가 나빠진다 (반응 빠르게 하면 떨리고, 부드럽게
+# 하면 렉처럼 느껴짐). One Euro Filter는 손가락 이동 속도에 따라 컷오프를
+# 적응적으로 바꿔서, 정지/저속 구간은 강하게 스무딩(떨림 제거)하고 빠르게
+# 움직일 때는 스무딩을 줄여(반응성 우선) 렉 없이 따라가게 한다.
+#   ONE_EURO_MIN_CUTOFF: 값이 작을수록 정지 상태에서 더 부드럽지만 저속
+#     구간 반응이 느려짐. 떨림이 남으면 낮추고, 저속 움직임이 굼뜨면 올림.
+#   ONE_EURO_BETA: 값이 클수록 "빠르게 움직일 때" 스무딩을 더 많이 풀어서
+#     렉을 줄임(감도↑). 너무 크면 빠른 움직임에서 다시 떨림이 보일 수 있음.
+ONE_EURO_MIN_CUTOFF = 1.2
+ONE_EURO_BETA = 2.5
+ONE_EURO_D_CUTOFF = 1.0
 
 # 카메라 프레임 중 이 비율만큼의 중앙 영역만 '활성 영역'으로 써서 화면
 # 전체 매핑에 사용한다 — 활성 영역이 없으면 손을 프레임 가장자리까지
-# 움직여야 커서가 화면 끝에 닿아서 실사용성이 떨어진다.
-ACTIVE_REGION_MARGIN = 0.15
+# 움직여야 커서가 화면 끝에 닿아서 실사용성이 떨어진다. 값을 올릴수록
+# (활성 영역이 좁아질수록) 손을 조금만 움직여도 커서가 크게 이동한다
+# (= 감도↑). 0.15 -> 0.25 -> 0.35로 올려서 체감 감도를 높임.
+ACTIVE_REGION_MARGIN = 0.35
 
 # TODO(다음 개선): 핀치를 "누르고 있는 동안"으로 판정해 mouseDown/mouseUp
 # 기반 드래그를 지원하면 v1 결론 슬라이드의 "드래그까지 가능한 완전한
@@ -115,6 +128,63 @@ def ensure_model():
         ) from exc
 
 
+class _OneEuroFilter1D:
+    """1차원 One Euro Filter. 포인터 모드에서 x, y 좌표에 각각 하나씩 붙여 쓴다."""
+
+    def __init__(self, min_cutoff, beta, d_cutoff):
+        self.min_cutoff = min_cutoff
+        self.beta = beta
+        self.d_cutoff = d_cutoff
+        self._x_prev = None
+        self._dx_prev = 0.0
+        self._t_prev = None
+
+    def reset(self):
+        self._x_prev = None
+        self._dx_prev = 0.0
+        self._t_prev = None
+
+    @staticmethod
+    def _alpha(cutoff, dt):
+        tau = 1.0 / (2 * math.pi * cutoff)
+        return 1.0 / (1.0 + tau / dt)
+
+    def filter(self, x, t):
+        if self._t_prev is None:
+            self._x_prev = x
+            self._t_prev = t
+            return x
+        dt = max(t - self._t_prev, 1e-3)
+
+        a_d = self._alpha(self.d_cutoff, dt)
+        dx = (x - self._x_prev) / dt
+        dx_hat = a_d * dx + (1 - a_d) * self._dx_prev
+
+        cutoff = self.min_cutoff + self.beta * abs(dx_hat)
+        a = self._alpha(cutoff, dt)
+        x_hat = a * x + (1 - a) * self._x_prev
+
+        self._x_prev = x_hat
+        self._dx_prev = dx_hat
+        self._t_prev = t
+        return x_hat
+
+
+class PointerSmoother:
+    """포인터 좌표(x, y)에 One Euro Filter를 각 축별로 적용."""
+
+    def __init__(self, min_cutoff, beta, d_cutoff):
+        self._fx = _OneEuroFilter1D(min_cutoff, beta, d_cutoff)
+        self._fy = _OneEuroFilter1D(min_cutoff, beta, d_cutoff)
+
+    def reset(self):
+        self._fx.reset()
+        self._fy.reset()
+
+    def filter(self, x, y, t):
+        return self._fx.filter(x, t), self._fy.filter(y, t)
+
+
 class GestureMediaController:
     def __init__(self, camera_index=0):
         ensure_model()
@@ -144,8 +214,12 @@ class GestureMediaController:
         self.mode = "MEDIA"  # "MEDIA" | "POINTER"
         self.last_action_time = 0.0
         self.last_click_time = 0.0
+        self.last_right_click_time = 0.0
         self.was_pinching = False
-        self.smoothed_xy = None
+        self.was_right_pinching = False
+        self.pointer_smoother = PointerSmoother(
+            ONE_EURO_MIN_CUTOFF, ONE_EURO_BETA, ONE_EURO_D_CUTOFF
+        )
 
     # --------------------------------------------------------
     # 제스처 → 동작
@@ -165,7 +239,7 @@ class GestureMediaController:
 
     def _toggle_mode(self, now):
         self.mode = "POINTER" if self.mode == "MEDIA" else "MEDIA"
-        self.smoothed_xy = None  # 모드 재진입 시 이전 위치로 튀지 않도록 초기화
+        self.pointer_smoother.reset()  # 모드 재진입 시 이전 위치/속도로 튀지 않도록 초기화
         print(f"[MODE] -> {self.mode}")
         self.last_action_time = now
 
@@ -180,30 +254,30 @@ class GestureMediaController:
 
     def _handle_pointer_mode(self, landmarks, now):
         index_tip = landmarks[8]
-        target = (index_tip.x, index_tip.y)
+        smooth_x, smooth_y = self.pointer_smoother.filter(index_tip.x, index_tip.y, now)
 
-        if self.smoothed_xy is None:
-            self.smoothed_xy = target
-        else:
-            sx, sy = self.smoothed_xy
-            tx, ty = target
-            self.smoothed_xy = (
-                sx + SMOOTHING_ALPHA * (tx - sx),
-                sy + SMOOTHING_ALPHA * (ty - sy),
-            )
-
-        screen_x, screen_y = self._map_to_screen(*self.smoothed_xy)
+        screen_x, screen_y = self._map_to_screen(smooth_x, smooth_y)
         pyautogui.moveTo(screen_x, screen_y, _pause=False)
 
-        ratio = pinch_ratio(landmarks)
-        pinching = ratio < PINCH_THRESHOLD
-
-        # 핀치 "시작 순간"에만 클릭 1회 — 붙어있는 동안 계속 클릭되는 것 방지
-        if pinching and not self.was_pinching and (now - self.last_click_time) >= CLICK_COOLDOWN_SEC:
+        # 좌클릭: 엄지+검지 핀치, 우클릭: 엄지+중지 핀치.
+        # 둘 다 핀치 "시작 순간"에만 1회 발사 — 붙어있는 동안 계속 클릭되는 것 방지.
+        left_pinching = pinch_ratio(landmarks) < PINCH_THRESHOLD
+        if left_pinching and not self.was_pinching and (now - self.last_click_time) >= CLICK_COOLDOWN_SEC:
             pyautogui.click()
-            print("[POINTER] click")
+            print("[POINTER] left click")
             self.last_click_time = now
-        self.was_pinching = pinching
+        self.was_pinching = left_pinching
+
+        right_pinching = pinch_ratio(landmarks, MIDDLE_TIP) < PINCH_THRESHOLD
+        if (
+            right_pinching
+            and not self.was_right_pinching
+            and (now - self.last_right_click_time) >= CLICK_COOLDOWN_SEC
+        ):
+            pyautogui.click(button="right")
+            print("[POINTER] right click")
+            self.last_right_click_time = now
+        self.was_right_pinching = right_pinching
 
     def _draw_landmarks(self, frame, landmarks):
         h, w = frame.shape[:2]
@@ -219,12 +293,22 @@ class GestureMediaController:
     def run(self):
         print("손 제스처 컨트롤러 시작 (종료: q)")
         print("  MEDIA 모드 — 주먹: 재생/정지 | 검지 위: 볼륨 업 | 검지 아래: 볼륨 다운 | V사인: 포인터 모드 전환")
-        print("  POINTER 모드 — 검지 끝: 커서 이동 | 엄지+검지 핀치: 클릭 | V사인: 미디어 모드로 복귀")
+        print("  POINTER 모드 — 검지 끝: 커서 이동 | 엄지+검지 핀치: 좌클릭 | 엄지+중지 핀치: 우클릭 | V사인: 미디어 모드로 복귀")
 
+        consecutive_read_failures = 0
         while True:
             ok, frame = self.cap.read()
             if not ok:
-                break
+                # macOS AVFoundation은 캡처 세션을 연 직후 첫 프레임(들)이 워밍업
+                # 문제로 실패하는 경우가 있다. 매번 즉시 종료하면 실행할 때마다
+                # 운 나쁘게 첫 read가 실패해 곧바로 꺼지는 문제가 있어서, 카메라가
+                # 완전히 끊긴 경우(연속 실패)만 종료하고 그 전엔 재시도한다.
+                consecutive_read_failures += 1
+                if consecutive_read_failures > 60:  # 약 2초치(30fps 기준) 연속 실패
+                    print("[ERROR] 카메라에서 프레임을 계속 읽지 못해 종료합니다.")
+                    break
+                continue
+            consecutive_read_failures = 0
             frame = cv2.flip(frame, 1)  # 셀피뷰(거울 모드) — 좌우가 실제 손 방향과 맞아야 조작이 직관적임
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
@@ -254,6 +338,7 @@ class GestureMediaController:
                             self._fire_media_action("volume_down", now)
             else:
                 self.was_pinching = False
+                self.was_right_pinching = False
 
             cv2.putText(
                 frame, f"MODE: {self.mode}", (10, 30),
